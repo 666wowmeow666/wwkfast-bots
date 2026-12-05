@@ -12,7 +12,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup
 
 from shared.config import settings
 from shared import db
@@ -37,6 +37,17 @@ def _is_staff(user_id: int) -> bool:
     )
 
 
+def main_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="📦 Заказы"), KeyboardButton(text="📋 Заявки")],
+            [KeyboardButton(text="🔍 Поиск"), KeyboardButton(text="🏓 Ping")],
+            [KeyboardButton(text="ℹ️ Помощь")],
+        ],
+        resize_keyboard=True,
+    )
+
+
 @dp.message(CommandStart())
 async def cmd_start(message: Message) -> None:
     if not message.from_user or not _is_staff(message.from_user.id):
@@ -44,12 +55,36 @@ async def cmd_start(message: Message) -> None:
         return
     await message.answer(
         "🛡 <b>Cerber — внутренний бот</b>\n\n"
-        "Команды:\n"
-        "/orders — последние заказы\n"
-        "/requests — заявки\n"
-        "/ping — проверка CRM + БД\n"
-        "/help"
+        "Выберите действие на клавиатуре или команду.",
+        reply_markup=main_kb(),
     )
+
+
+@dp.message(lambda m: m.text in {"📦 Заказы", "📋 Заявки", "🔍 Поиск", "🏓 Ping", "ℹ️ Помощь"})
+async def on_menu(message: Message) -> None:
+    if not message.from_user or not _is_staff(message.from_user.id):
+        return
+    t = message.text or ""
+    if t == "🏓 Ping":
+        await cmd_ping(message)
+        return
+    if t == "ℹ️ Помощь":
+        await cmd_help(message)
+        return
+    if t == "📦 Заказы":
+        await message.answer(
+            "Раздел <b>Заказы</b> — полный список и карточки будут в следующем обновлении.\n"
+            "Пока: напишите номер заказа текстом."
+        )
+        return
+    if t == "📋 Заявки":
+        await message.answer(
+            "Раздел <b>Заявки</b> — pipeline появится в следующем обновлении."
+        )
+        return
+    if t == "🔍 Поиск":
+        await message.answer("Введите номер заказа или часть названия клиента:")
+        return
 
 
 @dp.message(Command("ping"))
