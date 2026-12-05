@@ -22,7 +22,10 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    KeyboardButton,
     Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
 )
 
 from shared.config import settings
@@ -44,6 +47,17 @@ class Form(StatesGroup):
     order_number = State()
     inn_digits = State()
     manager_message = State()
+
+
+def main_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="📦 Статус заказа"), KeyboardButton(text="📄 Документы")],
+            [KeyboardButton(text="✍️ Написать менеджеру"), KeyboardButton(text="ℹ️ Помощь")],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder="Номер заказа или кнопка…",
+    )
 
 
 def _extract_client_id(order: Dict) -> Optional[str]:
@@ -138,9 +152,8 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
     await message.answer(
         "👋 <b>WWK FAST — клиентский сервис</b>\n\n"
         "Я покажу статус вашего груза и документы.\n\n"
-        "Отправьте <b>номер заказа</b> (как в договоре / счёте)\n"
-        "или используйте /status <code>номер</code>\n\n"
-        "/help — справка"
+        "Отправьте <b>номер заказа</b> или нажмите кнопку ниже.",
+        reply_markup=main_kb(),
     )
 
 
@@ -151,7 +164,8 @@ async def cmd_help(message: Message) -> None:
         "1. Отправьте <b>номер заказа</b>\n"
         "2. Введите <b>последние 4 цифры ИНН / УНП</b> компании\n"
         "3. Получите статус и документы\n\n"
-        "Можно подписаться на изменения статуса — бот сам напишет, когда груз сдвинется."
+        "Можно подписаться на изменения статуса — бот сам напишет, когда груз сдвинется.",
+        reply_markup=main_kb(),
     )
 
 
@@ -203,6 +217,29 @@ async def on_text(message: Message, state: FSMContext) -> None:
     if not text:
         return
 
+    if current is None:
+        if text == "ℹ️ Помощь":
+            await cmd_help(message)
+            return
+        if text == "📦 Статус заказа":
+            await message.answer(
+                "Отправьте <b>номер заказа</b> (как в договоре / счёте):",
+                reply_markup=main_kb(),
+            )
+            return
+        if text == "📄 Документы":
+            await message.answer(
+                "Отправьте <b>номер заказа</b>, по которому нужны документы:",
+                reply_markup=main_kb(),
+            )
+            await state.update_data(action="do_docs")
+            return
+        if text == "✍️ Написать менеджеру":
+            await state.set_state(Form.manager_message)
+            await state.update_data(order_code="")
+            await message.answer("Напишите сообщение менеджеру:")
+            return
+
     if current == Form.inn_digits.state:
         digits = re.sub(r"\D", "", text)
         if len(digits) != 4:
@@ -227,13 +264,16 @@ async def on_text(message: Message, state: FSMContext) -> None:
                 )
             except Exception as e:
                 logger.warning("notify admin %s: %s", admin_id, e)
-        await message.answer("✅ Сообщение отправлено менеджеру. Ответим в ближайшее время.")
+        await message.answer("✅ Сообщение отправлено менеджеру. Ответим в ближайшее время.", reply_markup=main_kb())
         return
 
     if re.search(r"\d", text) and len(text) >= 3:
-        await _start_order_flow(message, state, text, action="do_track")
+        data = await state.get_data()
+        action = data.get("action") or "do_track"
+        await state.update_data(action=None)
+        await _start_order_flow(message, state, text, action=action)
     else:
-        await message.answer("Отправьте номер заказа или /help")
+        await message.answer("Отправьте номер заказа или нажмите кнопку меню.", reply_markup=main_kb())
 
 
 async def _start_order_flow(message: Message, state: FSMContext, code: str, action: str) -> None:
