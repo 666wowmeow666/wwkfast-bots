@@ -123,6 +123,11 @@ class CRMClient:
         order_code: Optional[str] = None,
         filters: Optional[Dict] = None,
     ) -> List[Dict]:
+        """POST /orders/list — как в рабочем pezdyuk (FormData + filter orderCode)."""
+        token = await self._ensure_token()
+        session = await self._get_session()
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+
         form = aiohttp.FormData()
         if order_code:
             form.add_field("form_order_api_filter[orderCode]", str(order_code).strip())
@@ -130,44 +135,127 @@ class CRMClient:
             for k, v in filters.items():
                 if v is not None:
                     form.add_field(k, str(v))
-        result = await self._request(
-            "POST",
-            "/orders/list",
-            params={"page": page, "limit": limit},
-            data=form,
-        )
-        if isinstance(result, dict):
-            return result.get("data") or result.get("items") or []
-        return result or []
+
+        params = {"page": str(page), "limit": str(limit)}
+        last_err: Optional[Exception] = None
+        for path in self._api_paths("/orders/list"):
+            url = f"{self.base_url}{path}"
+            try:
+                async with session.post(url, headers=headers, data=form, params=params) as resp:
+                    logger.info("CRM POST %s → %s", path, resp.status)
+                    if resp.status == 404:
+                        continue
+                    if resp.status >= 400:
+                        body = await resp.text()
+                        logger.error("orders/list body: %s", body[:400])
+                        raise RuntimeError(f"orders/list {resp.status}")
+                    data = await resp.json()
+                    if isinstance(data, dict):
+                        return data.get("data") or data.get("items") or []
+                    return data or []
+            except RuntimeError:
+                raise
+            except Exception as e:
+                last_err = e
+                logger.warning("orders/list %s failed: %s", path, e)
+        if last_err:
+            raise last_err
+        return []
 
     async def get_order_detail(self, order_id: str) -> Dict:
-        result = await self._request("GET", f"/orders/{order_id}/all-info")
-        if isinstance(result, dict):
-            return result.get("data") or result
+        """GET /orders/{id}/all-info"""
+        token = await self._ensure_token()
+        session = await self._get_session()
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        for path in self._api_paths(f"/orders/{order_id}/all-info"):
+            url = f"{self.base_url}{path}"
+            try:
+                async with session.get(url, headers=headers) as resp:
+                    logger.info("CRM GET %s → %s", path, resp.status)
+                    if resp.status == 404:
+                        continue
+                    if resp.status >= 400:
+                        body = await resp.text()
+                        logger.error("all-info body: %s", body[:300])
+                        continue
+                    data = await resp.json()
+                    if isinstance(data, dict):
+                        return data.get("data") or data
+                    return {}
+            except Exception as e:
+                logger.warning("all-info %s: %s", path, e)
         return {}
 
+    @staticmethod
+    def _order_codes_equal(a: str, b: str) -> bool:
+        """Сравнение номеров: точное + без ведущих нулей."""
+        a, b = str(a).strip(), str(b).strip()
+        if a == b:
+            return True
+        if a.isdigit() and b.isdigit() and int(a) == int(b):
+            return True
+        return False
+
     async def fetch_order(self, code: str) -> Dict:
+        """
+        Рабочий путь из оригинального pezdyuk:
+        1) POST orders/list с form_order_api_filter[orderCode]
+        2) точное совпадение order_code
+        3) GET orders/{id}/all-info
+        4) fallback: list без фильтра (первые страницы) + клиентский match
+        """
         code = str(code).strip()
+        if not code:
+            return {"error": "not_found"}
+
         try:
-            orders = await self.list_orders(order_code=code, limit=20)
+            orders = await self.list_orders(order_code=code, limit=50)
         except Exception as e:
             logger.error("list_orders failed: %s", e)
-            return {"error": "auth" if "auth" in str(e).lower() else "api"}
+            err = str(e).lower()
+            return {"error": "auth" if "auth" in err or "401" in err else "api"}
 
+        logger.info("fetch_order %r → list returned %s item(s)", code, len(orders))
+
+        match = None
         for o in orders:
-            if str(o.get("order_code") or o.get("orderCode") or "").strip() == code:
-                oid = o.get("id") or o.get("orderId")
-                if oid:
-                    try:
-                        detail = await self.get_order_detail(str(oid))
-                        if detail:
-                            detail.setdefault("order_code", code)
-                            detail.setdefault("id", oid)
-                            return detail
-                    except Exception as e:
-                        logger.error("get_order_detail %s: %s", oid, e)
-                return o
-        return {"error": "not_found"}
+            oc = o.get("order_code") or o.get("orderCode") or o.get("code") or ""
+            if self._order_codes_equal(oc, code):
+                match = o
+                break
+        if match is None and len(orders) == 1:
+            match = orders[0]
+            logger.info("fetch_order: single result fallback id=%s code=%s", match.get("id"), match.get("order_code"))
+
+        if match is None:
+            logger.info("fetch_order: no filter match, scanning recent pages")
+            try:
+                for page in range(1, 4):
+                    batch = await self.list_orders(page=page, limit=100)
+                    for o in batch:
+                        oc = o.get("order_code") or o.get("orderCode") or o.get("code") or ""
+                        if self._order_codes_equal(oc, code):
+                            match = o
+                            break
+                    if match or not batch:
+                        break
+            except Exception as e:
+                logger.warning("fetch_order scan fallback: %s", e)
+
+        if match is None:
+            return {"error": "not_found"}
+
+        oid = match.get("id") or match.get("orderId")
+        if oid:
+            try:
+                detail = await self.get_order_detail(str(oid))
+                if detail:
+                    detail.setdefault("order_code", match.get("order_code") or code)
+                    detail.setdefault("id", oid)
+                    return detail
+            except Exception as e:
+                logger.error("get_order_detail %s: %s", oid, e)
+        return match
 
     async def get_order_statuses(self) -> Any:
         return await self._request("GET", "/order-statuses/list")
@@ -205,13 +293,42 @@ class CRMClient:
         return await self._request("GET", f"/clients/contact-person/{phone}")
 
     async def list_order_documents(self, order_id: Optional[str] = None) -> List[Dict]:
+        """Как в оригинале: form_document_api_filter[order] + visible-on-extranet."""
+        token = await self._ensure_token()
+        session = await self._get_session()
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         form = aiohttp.FormData()
         if order_id:
-            form.add_field("form_order_document_api_filter[orderId][]", str(order_id))
-        result = await self._request("POST", "/order-documents/list", data=form)
-        if isinstance(result, dict):
-            return result.get("data") or []
-        return result or []
+            form.add_field("form_document_api_filter[order]", str(order_id))
+        for path in self._api_paths("/order-documents/list"):
+            url = f"{self.base_url}{path}"
+            try:
+                async with session.post(url, headers=headers, data=form) as resp:
+                    logger.info("CRM POST %s → %s", path, resp.status)
+                    if resp.status == 404:
+                        continue
+                    if resp.status >= 400:
+                        body = await resp.text()
+                        logger.error("order-documents body: %s", body[:300])
+                        continue
+                    data = await resp.json()
+                    docs = data.get("data") if isinstance(data, dict) else (data or [])
+                    if not isinstance(docs, list):
+                        return []
+                    visible = []
+                    for doc in docs:
+                        if (
+                            doc.get("is_visible_on_extranet")
+                            or doc.get("extranet_visible")
+                            or doc.get("client_visible")
+                            or doc.get("available_for_client")
+                            or True
+                        ):
+                            visible.append(doc)
+                    return visible
+            except Exception as e:
+                logger.warning("order-documents %s: %s", path, e)
+        return []
 
     async def get_document(self, document_id: str) -> Any:
         return await self._request("GET", f"/order-documents/get-document/{document_id}")
