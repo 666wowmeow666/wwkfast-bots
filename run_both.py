@@ -1,10 +1,6 @@
 """
 Единая точка входа: оба бота в одном процессе.
-Для Amvera (один проект) → CMD: python run_both.py
-
-Если нужен только один бот:
-  SERVICE=pezdyuk python -m pezdyuk.main
-  SERVICE=cerber  python -m cerber.main
+Amvera → python run_both.py
 """
 from __future__ import annotations
 
@@ -21,6 +17,35 @@ logging.basicConfig(
 logger = logging.getLogger("wwkfast")
 
 
+def _mask(val: str) -> str:
+    if not val:
+        return "<EMPTY>"
+    if ":" in val:
+        left, right = val.split(":", 1)
+        return f"{left}:…{right[-4:] if len(right) >= 4 else '????'} (len={len(val)})"
+    return f"<set len={len(val)}>"
+
+
+def log_env() -> None:
+    keys = [
+        "PEZDYUK_BOT_TOKEN",
+        "CERBER_BOT_TOKEN",
+        "CRM_BASE_URL",
+        "CRM_CLIENT_ID",
+        "CRM_USERNAME",
+        "DATABASE_URL",
+        "ADMIN_IDS",
+    ]
+    logger.info("=== Environment check ===")
+    for k in keys:
+        v = os.getenv(k, "")
+        if "TOKEN" in k or "SECRET" in k or "PASSWORD" in k or "DATABASE" in k:
+            logger.info("  %s = %s", k, _mask(v))
+        else:
+            logger.info("  %s = %s", k, v or "<EMPTY>")
+    logger.info("=========================")
+
+
 async def _run_pezdyuk() -> None:
     from pezdyuk.main import main as pezdyuk_main
     logger.info("Starting Pezdyuk…")
@@ -34,6 +59,7 @@ async def _run_cerber() -> None:
 
 
 async def main() -> None:
+    log_env()
     service = (os.getenv("SERVICE") or "both").strip().lower()
 
     if service == "pezdyuk":
@@ -43,7 +69,6 @@ async def main() -> None:
         await _run_cerber()
         return
 
-    # both
     tasks = [
         asyncio.create_task(_run_pezdyuk(), name="pezdyuk"),
         asyncio.create_task(_run_cerber(), name="cerber"),
