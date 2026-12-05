@@ -82,7 +82,11 @@ async def cmd_help(message: Message) -> None:
 
 
 async def on_startup() -> None:
-    await db.init_schema()
+    try:
+        await db.init_schema()
+        logger.info("PostgreSQL OK")
+    except Exception as e:
+        logger.error("PostgreSQL unavailable (bot still runs): %s", e)
     logger.info("Cerber started")
 
 

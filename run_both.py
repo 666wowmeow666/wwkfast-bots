@@ -20,10 +20,12 @@ logger = logging.getLogger("wwkfast")
 def _mask(val: str) -> str:
     if not val:
         return "<EMPTY>"
-    if ":" in val:
+    if val.startswith("postgres"):
+        return f"{val.split('@')[-1] if '@' in val else val[:20]}… (len={len(val)})"
+    if ":" in val and val.split(":", 1)[0].isdigit():
         left, right = val.split(":", 1)
         return f"{left}:…{right[-4:] if len(right) >= 4 else '????'} (len={len(val)})"
-    return f"<set len={len(val)}>"
+    return f"<set len={len(val)} preview={val[:20]!r}>"
 
 
 def log_env() -> None:
