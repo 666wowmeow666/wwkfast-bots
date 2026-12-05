@@ -1,60 +1,71 @@
 # WWK Fast Bots
 
-Два Telegram-бота для логистической компании **WWK Fast** (4logist CRM).
+Два Telegram-бота для **WWK Fast** + CRM **4logist**.
 
 | Бот | Назначение |
 |-----|------------|
-| **Pezdyuk** | Клиентский: статус заказа, документы, запрос менеджеру |
+| **Pezdyuk** | Клиент: статус, документы, ИНН-проверка, подписки, сообщение менеджеру |
 | **Cerber** | Внутренний: менеджеры / логисты / админы |
 
-## Стек
+**Репо:** https://github.com/666wowmeow666/wwkfast-bots
 
+## Стек
 - Python 3.12 + aiogram 3
 - PostgreSQL (asyncpg)
-- 4logist CRM (OAuth2 + REST)
-- Деплой: **Amvera** (Docker)
+- 4logist CRM (OAuth2)
+- Amvera (Docker)
 
-## Быстрый старт (локально)
+## Amvera — переменные окружения
 
+Создай **два** приложения (или два сервиса), оба из этого репо.
+
+### Общие (оба бота)
+```
+CRM_BASE_URL=https://wwkfast.4logist.com
+CRM_CLIENT_ID=<из сообщения>
+CRM_CLIENT_SECRET=<из сообщения>
+CRM_USERNAME=wwkfast@gmail.com
+CRM_PASSWORD=<из сообщения>
+DATABASE_URL=<строка из Amvera PostgreSQL>
+ADMIN_IDS=8923921523
+ENVIRONMENT=production
+LOG_LEVEL=INFO
+TZ=Europe/Warsaw
+```
+
+### Только Pezdyuk
+```
+PEZDYUK_BOT_TOKEN=<токен>
+```
+**Run command:** `python -m pezdyuk.main`
+
+### Только Cerber
+```
+CERBER_BOT_TOKEN=<токен>
+```
+**Run command:** `python -m cerber.main`
+
+> Секреты **не** клади в Git. Только в Amvera → Environment.
+
+## Локально
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-cp .env.example .env
-# заполнить токены, CRM, DATABASE_URL
-
-# PostgreSQL должен быть доступен
+cp .env.example .env   # заполни
 python -m pezdyuk.main
-# или
-python -m cerber.main
 ```
 
-## Amvera
+## Что уже работает (Pezdyuk)
+- `/start`, `/help`, `/status <номер>`, `/docs <номер>`
+- Ввод номера заказа → запрос последних 4 цифр ИНН/УНП
+- Проверка ИНН против клиента в 4logist
+- Карточка статуса (груз, вес, маршрут, статус)
+- Подписка / отписка
+- «Написать менеджеру» → сообщение админам
+- `/ping` (только ADMIN_IDS) — health CRM + PostgreSQL
 
-1. Создай **два** проекта (или один + два сервиса):
-   - `wwkfast-pezdyuk`
-   - `wwkfast-cerber`
-2. Подключи PostgreSQL (Amvera Database → скопируй `DATABASE_URL`).
-3. В Environment Variables добавь все ключи из `.env.example`.
-4. Build: Docker / `amvera.yml`.
-5. Для Cerber поменяй `CMD` на `python -m cerber.main`.
-
-## Структура
-
-```
-wwkfast-bots/
-├── pezdyuk/          # клиентский бот
-├── cerber/           # внутренний бот
-├── shared/           # config, CRM client, DB
-├── .env.example
-├── requirements.txt
-├── Dockerfile
-└── amvera.yml
-```
-
-## Безопасность
-
-- Секреты **только** в env (Amvera / `.env` локально).
-- В репозиторий секреты не коммитятся.
-- Клиентский доступ: номер заказа + последние 4 цифры ИНН + лимит попыток.
+## Дальше
+- Скачивание документов
+- Поллер статусов → пуши клиентам
+- Полный Cerber (карточки, этапы, назначение)
+- Мост менеджер → клиент (запрос документа)
