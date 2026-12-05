@@ -36,11 +36,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("pezdyuk")
 
-bot = Bot(
-    token=settings.pezdyuk_token,
-    default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-)
 dp = Dispatcher()
+bot: Optional[Bot] = None
 
 
 class Form(StatesGroup):
@@ -218,6 +215,7 @@ async def on_text(message: Message, state: FSMContext) -> None:
         data = await state.get_data()
         code = data.get("order_code", "")
         await state.clear()
+        assert bot is not None
         for admin_id in settings.admin_ids:
             try:
                 await bot.send_message(
@@ -272,6 +270,7 @@ async def verify_inn(message: Message, state: FSMContext, user_inn: str) -> None
         err = order.get("error") if isinstance(order, dict) else None
         if err == "auth":
             await message.answer("⚠️ Проблема авторизации в CRM. Админ уже в курсе.")
+            assert bot is not None
             for admin_id in settings.admin_ids:
                 try:
                     await bot.send_message(admin_id, f"⚠️ Pezdyuk CRM auth failed on order {code}")
@@ -305,7 +304,10 @@ async def verify_inn(message: Message, state: FSMContext, user_inn: str) -> None
         return
 
     if message.from_user:
-        await db.upsert_client(message.from_user.id, inn=user_inn, crm_client_id=cid)
+        try:
+            await db.upsert_client(message.from_user.id, inn=user_inn, crm_client_id=cid)
+        except Exception as e:
+            logger.warning("upsert_client: %s", e)
 
     if action == "do_docs":
         await render_docs(message, order, code)
@@ -321,8 +323,11 @@ async def render_tracking(message: Message, order: Dict, code: str) -> None:
 
     subscribed = False
     if message.from_user:
-        subs = await db.list_subscriptions(message.from_user.id)
-        subscribed = any(s.get("order_id") == code or s.get("order_number") == code for s in subs)
+        try:
+            subs = await db.list_subscriptions(message.from_user.id)
+            subscribed = any(s.get("order_id") == code or s.get("order_number") == code for s in subs)
+        except Exception:
+            pass
 
     text = (
         f"📦 <b>Заказ №{html.escape(code)}</b>\n"
@@ -340,7 +345,10 @@ async def render_tracking(message: Message, order: Dict, code: str) -> None:
     await message.answer(text, reply_markup=_kb_after_track(code, subscribed))
 
     if message.from_user:
-        await db.add_subscription(message.from_user.id, order_id=str(order.get("id") or code), order_number=code)
+        try:
+            await db.add_subscription(message.from_user.id, order_id=str(order.get("id") or code), order_number=code)
+        except Exception as e:
+            logger.warning("add_subscription: %s", e)
 
 
 async def render_docs(message: Message, order: Dict, code: str) -> None:
@@ -379,7 +387,10 @@ async def cb_docs(cb: CallbackQuery, state: FSMContext) -> None:
 async def cb_sub(cb: CallbackQuery) -> None:
     code = (cb.data or "").split(":", 1)[-1]
     if cb.from_user:
-        await db.add_subscription(cb.from_user.id, order_id=code, order_number=code)
+        try:
+            await db.add_subscription(cb.from_user.id, order_id=code, order_number=code)
+        except Exception:
+            pass
     await cb.answer("Подписка включена")
     if cb.message:
         await cb.message.edit_reply_markup(reply_markup=_kb_after_track(code, True))
@@ -389,7 +400,10 @@ async def cb_sub(cb: CallbackQuery) -> None:
 async def cb_unsub(cb: CallbackQuery) -> None:
     code = (cb.data or "").split(":", 1)[-1]
     if cb.from_user:
-        await db.remove_subscription(cb.from_user.id, code)
+        try:
+            await db.remove_subscription(cb.from_user.id, code)
+        except Exception:
+            pass
     await cb.answer("Подписка отключена")
     if cb.message:
         await cb.message.edit_reply_markup(reply_markup=_kb_after_track(code, False))
@@ -408,10 +422,13 @@ async def cb_mgr(cb: CallbackQuery, state: FSMContext) -> None:
 
 
 async def on_startup() -> None:
-    settings.validate_pezdyuk()
-    await db.init_schema()
-    for aid in settings.admin_ids:
-        await db.upsert_staff(aid, role="admin")
+    try:
+        await db.init_schema()
+        for aid in settings.admin_ids:
+            await db.upsert_staff(aid, role="admin")
+        logger.info("PostgreSQL OK")
+    except Exception as e:
+        logger.error("PostgreSQL unavailable (bot still runs): %s", e)
     logger.info("Pezdyuk started (env=%s, admins=%s)", settings.environment, settings.admin_ids)
 
 
@@ -422,6 +439,15 @@ async def on_shutdown() -> None:
 
 
 async def main() -> None:
+    global bot
+    token = (settings.pezdyuk_token or "").strip()
+    if not token or ":" not in token:
+        raise RuntimeError(
+            "PEZDYUK_BOT_TOKEN is missing or invalid. "
+            f"Got length={len(token)}. Set it in Amvera Environment exactly as PEZDYUK_BOT_TOKEN"
+        )
+    logger.info("Pezdyuk token loaded (len=%s, prefix=%s…)", len(token), token.split(":")[0])
+    bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)
     await dp.start_polling(bot)
