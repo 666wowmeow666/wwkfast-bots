@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from typing import Optional
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -24,11 +25,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("cerber")
 
-bot = Bot(
-    token=settings.cerber_token,
-    default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-)
 dp = Dispatcher()
+bot: Optional[Bot] = None
 
 
 def _is_staff(user_id: int) -> bool:
@@ -61,8 +59,8 @@ async def cmd_ping(message: Message) -> None:
     lines = ["🛡 <b>Cerber health</b>"]
     try:
         user = await crm.get_current_user()
-        lines.append(f"✅ CRM: ok")
-        lines.append(f"<code>{user}</code>"[:500])
+        lines.append("✅ CRM: ok")
+        lines.append(f"<code>{str(user)[:400]}</code>")
     except Exception as e:
         lines.append(f"❌ CRM: {e}")
     try:
@@ -84,7 +82,6 @@ async def cmd_help(message: Message) -> None:
 
 
 async def on_startup() -> None:
-    settings.validate_cerber()
     await db.init_schema()
     logger.info("Cerber started")
 
@@ -96,6 +93,15 @@ async def on_shutdown() -> None:
 
 
 async def main() -> None:
+    global bot
+    token = (settings.cerber_token or "").strip()
+    if not token or ":" not in token:
+        raise RuntimeError(
+            "CERBER_BOT_TOKEN is missing or invalid. "
+            f"Got length={len(token)}. Set it in Amvera Environment exactly as CERBER_BOT_TOKEN"
+        )
+    logger.info("Cerber token loaded (len=%s, prefix=%s…)", len(token), token.split(":")[0])
+    bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)
     await dp.start_polling(bot)
