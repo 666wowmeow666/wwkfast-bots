@@ -15,5 +15,5 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Default: run pezdyuk. Override in Amvera / docker-compose for cerber.
-CMD ["python", "-m", "pezdyuk.main"]
+# Один процесс = оба бота
+CMD ["python", "run_both.py"]
