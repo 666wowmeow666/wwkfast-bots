@@ -1,0 +1,31 @@
+# Amvera configuration
+# Docs: https://docs.amvera.ru/
+
+meta:
+  environment: python
+  toolchain:
+    name: pip
+    version: "3.12"
+
+build:
+  requirementsPath: requirements.txt
+
+run:
+  # Choose which bot to run via env SERVICE=pezdyuk|cerber
+  # Default pezdyuk
+  command: python -m pezdyuk.main
+  # For Cerber create a second Amvera project or change command:
+  # command: python -m cerber.main
+
+# Required environment variables (set in Amvera UI → Environment):
+# PEZDYUK_BOT_TOKEN
+# CERBER_BOT_TOKEN
+# CRM_BASE_URL
+# CRM_CLIENT_ID
+# CRM_CLIENT_SECRET
+# CRM_USERNAME
+# CRM_PASSWORD
+# DATABASE_URL   (Amvera PostgreSQL connection string)
+# ADMIN_IDS
+# MANAGER_IDS
+# LOGIST_IDS
